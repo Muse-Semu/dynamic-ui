@@ -59,6 +59,10 @@ export function DynamicFormRunner({ formKey, initialData = {}, onSubmit, onCance
       
       <Form
         schema={schemaData.schema}
+        widgets={{
+           "uri": require('./CentralFileWidget').default,
+           "court-selector": require('./CourtSelectorWidget').default
+        }}
         uiSchema={{
           ...schemaData.uiSchema,
           "ui:submitButtonOptions": {

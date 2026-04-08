@@ -1,109 +1,100 @@
 import React from 'react';
 import { Routes, Route, useNavigate, useLocation, Navigate } from 'react-router-dom';
-import { useKeycloak } from '@react-keycloak/web';
+import { useAuth } from './context/AuthContext';
 import { TaskDashboard } from './components/TaskDashboard';
 import CaseInitiationFlow from './components/CaseInitiationFlow';
-import { LayoutDashboard, FilePlus, ChevronRight } from 'lucide-react';
+import LoginPage from './components/LoginPage';
+import ProtectedRoute from './components/ProtectedRoute';
+import { LayoutDashboard, FilePlus, ChevronRight, LogOut, User } from 'lucide-react';
 
 function App() {
-  const { keycloak, initialized } = useKeycloak();
+  const { user, logout, isAuthenticated, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  if (!initialized) {
+  const currentPath = location.pathname;
+
+  if (loading) {
     return (
       <div className="fullscreen-center">
         <div className="spin text-gradient" style={{ width: '40px', height: '40px', border: '3px solid', borderRadius: '50%', borderTopColor: 'transparent' }} />
-        <p className="mt-4 p-text-muted">Initializing Secure Context...</p>
+        <p className="mt-4 p-text-muted">Loading Secure Ecosystem...</p>
       </div>
     );
   }
-
-  if (!keycloak.authenticated) {
-    return (
-      <div className="fullscreen-center rise-in">
-        <h1 className="text-gradient" style={{ fontSize: '3rem', marginBottom: '1rem' }}>Civil Case Management</h1>
-        <p className="p-text-muted mb-4">Enterprise Grade Workflow Orchestration Platform</p>
-        <button 
-          className="btn btn-primary" 
-          style={{ padding: '1rem 2rem', fontSize: '1.2rem' }}
-          onClick={() => keycloak.login()}
-        >
-          Secure Auth Login
-        </button>
-      </div>
-    );
-  }
-
-  const handleLogout = () => {
-    keycloak.logout();
-  };
-
-  const currentPath = location.pathname;
 
   return (
     <div className="app-container">
-      <aside className="sidebar">
-        <div className="brand">
-          <LayoutDashboard size={28} className="text-gradient" />
-          <span className="text-gradient">CivilCase Matrix</span>
-        </div>
-        
-        <nav style={{ flex: 1 }}>
-          <div 
-            className={`nav-item ${currentPath === '/inbox' || currentPath === '/' ? 'active' : ''}`}
-            onClick={() => navigate('/inbox')}
-          >
-            <FolderOpenIcon /> Active Assignments
+      {isAuthenticated && (
+        <aside className="sidebar">
+          <div className="brand">
+            <LayoutDashboard size={28} className="text-gradient" />
+            <span className="text-gradient" style={{ letterSpacing: '1px' }}>CIVIL CASE</span>
           </div>
-          <div 
-            className={`nav-item ${currentPath === '/file-case' ? 'active' : ''}`}
-            onClick={() => navigate('/file-case')}
-          >
-            <FilePlus size={18} /> File Statement of Claim
-          </div>
-        </nav>
-
-        <div className="mt-auto pt-4" style={{ borderTop: '1px solid var(--glass-border)' }}>
-          <div className="d-flex ai-center mb-3" style={{ gap: '0.75rem' }}>
-            <div style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--glass-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              {keycloak.tokenParsed?.preferred_username?.charAt(0).toUpperCase()}
+          
+          <nav style={{ flex: 1 }}>
+            <div 
+              className={`nav-item ${currentPath === '/inbox' || currentPath === '/' ? 'active' : ''}`}
+              onClick={() => navigate('/inbox')}
+            >
+              <FolderOpenIcon /> Task Queue
             </div>
-            <div>
-              <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-main)' }}>
-                {keycloak.tokenParsed?.name || keycloak.tokenParsed?.preferred_username}
+            <div 
+              className={`nav-item ${currentPath === '/file-case' ? 'active' : ''}`}
+              onClick={() => navigate('/file-case')}
+            >
+              <FilePlus size={18} /> File Plaint
+            </div>
+          </nav>
+
+          <div className="mt-auto pt-4" style={{ borderTop: '1px solid var(--glass-border)' }}>
+            <div className="d-flex ai-center mb-4" style={{ gap: '0.75rem' }}>
+              <div style={{ width: 40, height: 40, borderRadius: '10px', background: 'var(--surface-hover)', border: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <User size={20} className="text-gradient" />
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Security Level: Enforced</div>
+              <div style={{ overflow: 'hidden' }}>
+                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+                  {user?.name || user?.preferred_username}
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  {user?.uirole || 'Court Officer'}
+                </div>
+              </div>
             </div>
+            <button className="btn btn-secondary" style={{ width: '100%', padding: '0.6rem', fontSize: '13px' }} onClick={logout}>
+              <LogOut size={16} /> Logout System
+            </button>
           </div>
-          <button className="btn btn-secondary" style={{ width: '100%', fontSize: '12px', padding: '0.4rem' }} onClick={handleLogout}>
-            Terminate Session
-          </button>
-        </div>
-      </aside>
+        </aside>
+      )}
 
-      <main className="main-content">
+      <main className="main-content" style={{ padding: isAuthenticated ? '3rem 4rem' : '0' }}>
         <Routes>
+          <Route path="/login" element={<LoginPage />} />
           <Route path="/" element={<Navigate to="/inbox" replace />} />
           <Route path="/inbox" element={
-            <div className="rise-in">
-              <header className="page-header">
-                <h1 className="page-title text-gradient">Your Task Queue</h1>
-                <p className="p-text-muted">Workflow tasks securely assigned based on your cryptographic Keycloak Authorities.</p>
-              </header>
-              <TaskDashboard />
-            </div>
+            <ProtectedRoute>
+              <div className="rise-in">
+                <header className="page-header">
+                  <h1 className="page-title text-gradient">Electronic Task Queue</h1>
+                  <p className="p-text-muted">Secure judicial workflow processing for {user?.primaryInst}.</p>
+                </header>
+                <TaskDashboard />
+              </div>
+            </ProtectedRoute>
           } />
           <Route path="/file-case" element={
-            <div className="rise-in">
-              <header className="page-header">
-                <h1 className="page-title text-gradient">Initialize Legal Action</h1>
-                <p className="p-text-muted">Instantiate a completely dynamic execution flow based directly on JSON schema parsing.</p>
-              </header>
-              <div className="card" style={{ maxWidth: 900 }}>
-                <CaseInitiationFlow onCaseCreated={() => navigate('/inbox')} onCancel={() => navigate('/inbox')} />
+            <ProtectedRoute>
+              <div className="rise-in">
+                <header className="page-header">
+                  <h1 className="page-title text-gradient">Initiate Civil Action</h1>
+                  <p className="p-text-muted">Compose and submit new legal claims to the centralized portal.</p>
+                </header>
+                <div className="card" style={{ maxWidth: 900 }}>
+                  <CaseInitiationFlow onCaseCreated={() => navigate('/inbox')} onCancel={() => navigate('/inbox')} />
+                </div>
               </div>
-            </div>
+            </ProtectedRoute>
           } />
         </Routes>
       </main>

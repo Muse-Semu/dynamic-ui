@@ -3,7 +3,8 @@ import Form from '@rjsf/core';
 import validator from '@rjsf/validator-ajv8';
 import api from '../services/api';
 import { toast } from 'sonner';
-import S3FileWidget from './S3FileWidget';
+import CentralFileWidget from './CentralFileWidget';
+import CourtSelectorWidget from './CourtSelectorWidget';
 
 export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
   const [schemaDef, setSchemaDef] = useState(null);
@@ -11,21 +12,28 @@ export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [selectedFlow, setSelectedFlow] = useState('plaint-filing');
+  const [caseNumber, setCaseNumber] = useState(null);
 
   useEffect(() => {
-    async function fetchSchema() {
+    async function fetchData() {
       setLoading(true);
       try {
-        const res = await api.get(`/civil-cases/schemas/${selectedFlow}/ui`);
-        setSchemaDef(res.data.schemaDefinition);
-        setUiDef(res.data.uiSchema || {});
+        const [schemaRes, initRes] = await Promise.all([
+          api.get(`/civil-cases/schemas/${selectedFlow}/ui`),
+          api.post('/civil-cases/initiate')
+        ]);
+        
+        setSchemaDef(schemaRes.data.schemaDefinition);
+        setUiDef(schemaRes.data.uiSchema || {});
+        setCaseNumber(initRes.data.caseNumber);
+        toast.info(`Draft Reference allocated: ${initRes.data.caseNumber}`);
       } catch (err) {
-        toast.error("Failed to load dynamic schema from Camunda backend.");
+        toast.error("Failed to initialize session with Central Core.");
       } finally {
         setLoading(false);
       }
     }
-    fetchSchema();
+    fetchData();
   }, [selectedFlow]);
 
   const handleSubmit = async ({ formData }) => {
@@ -78,7 +86,11 @@ export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
               validator={validator}
               onSubmit={handleSubmit}
               showErrorList={false}
-              widgets={{ "uri": S3FileWidget }}
+              formContext={{ caseNumber: caseNumber }}
+              widgets={{ 
+                "uri": CentralFileWidget,
+                "CourtSelectorWidget": CourtSelectorWidget
+              }}
               className="custom-rjsf"
             >
               <div className="d-flex jc-between mt-4 border-top pt-4">

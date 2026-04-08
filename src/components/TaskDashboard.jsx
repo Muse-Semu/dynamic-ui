@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import Form from '@rjsf/core';
 import validator from '@rjsf/validator-ajv8';
-import { useKeycloak } from '@react-keycloak/web';
+import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { toast } from 'sonner';
 import S3FileWidget from './S3FileWidget';
 
 export function TaskDashboard() {
-  const { keycloak } = useKeycloak();
+  const { user } = useAuth();
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   
@@ -166,21 +166,36 @@ export function TaskDashboard() {
                 <p className="mt-3 p-text-muted">Resolving Schema Formats...</p>
               </div>
             ) : schemaDef ? (
-              <Form 
-                schema={schemaDef} 
-                uiSchema={uiDef} 
-                validator={validator}
-                onSubmit={handleTaskSubmit}
-                showErrorList={false}
-                widgets={{ "uri": S3FileWidget }}
-              >
-                <div className="d-flex jc-between mt-4 border-top pt-4">
-                  <div/>
-                  <button type="submit" className="btn btn-primary" disabled={executing}>
-                    {executing ? 'Committing Immutable Log...' : 'Finalize & Dispatch'}
-                  </button>
+              <div className="d-flex" style={{ gap: '2rem' }}>
+                <div style={{ flex: '1 1 50%' }}>
+                  <Form 
+                    schema={schemaDef} 
+                    uiSchema={uiDef} 
+                    validator={validator}
+                    formContext={{ 
+                      caseId: activeTask.caseId,
+                      caseNumber: activeTask.caseNumber 
+                    }}
+                    onSubmit={handleTaskSubmit}
+                    showErrorList={false}
+                    widgets={{ "uri": require('./CentralFileWidget').default, "court-selector": require('./CourtSelectorWidget').default }}
+                  >
+                    <div className="d-flex jc-between mt-4 border-top pt-4">
+                      <div/>
+                      <button type="submit" className="btn btn-primary" disabled={executing}>
+                        {executing ? 'Committing Immutable Log...' : 'Finalize & Dispatch'}
+                      </button>
+                    </div>
+                  </Form>
                 </div>
-              </Form>
+                <div style={{ flex: '1 1 50%', borderLeft: '1px solid var(--glass-border)', paddingLeft: '2rem' }}>
+                   {activeTask.caseId ? (
+                     <CaseHistoryTimeline caseId={activeTask.caseId} />
+                   ) : (
+                     <div className="p-text-muted mt-4">History unavailable - No Case ID linked to this task.</div>
+                   )}
+                </div>
+              </div>
             ) : (
               <div className="panel-danger p-text-danger">Critical: Schema artifact could not be localized on the backend graph.</div>
             )}
