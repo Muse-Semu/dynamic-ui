@@ -1,0 +1,15 @@
+--- /home/mama/CivilCase/case-ui/src/components/CentralFileWidget.jsx
++++ /home/mama/CivilCase/case-ui/src/components/CentralFileWidget.jsx
+@@ -58,6 +58,11 @@
+       
+       if (isArray) {
+         const currentList = Array.isArray(effectiveValue) ? effectiveValue : [];
++        console.log("CentralFileWidget (Array) calling onChange with:", [...currentList, ...newDocs]);
+         onChange([...currentList, ...newDocs]);
+       } else {
++        console.log("CentralFileWidget (Object) calling onChange with:", newDocs[0]);
++        if (typeof onChange !== 'function') {
++           console.log("WAIT, onChange is not a function:", onChange);
++        }
+         onChange(newDocs[0]);
+       }
