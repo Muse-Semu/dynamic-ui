@@ -52,6 +52,25 @@ export function DynamicFormRunner({ formKey, initialData = {}, onSubmit, onCance
     );
   }
 
+  const isDoc = (v) => v && ((v.type === 'object' && v.properties?.documentId) || (v.type === 'array' && v.items?.properties?.documentId));
+  const dynamicUiSchema = { ...(schemaData.uiSchema || {}) };
+
+  if (schemaData.schema?.properties) {
+      Object.entries(schemaData.schema.properties).forEach(([key, val]) => {
+          if (isDoc(val)) {
+              const originalType = val.type;
+              val.type = ["string", "object", "array", "null"];
+              delete val.properties;
+              delete val.items;
+              if (dynamicUiSchema[key]) {
+                  dynamicUiSchema[key] = { ...dynamicUiSchema[key], "ui:widget": "CentralFileWidget", "ui:options": { "isArray": originalType === 'array' } };
+              } else {
+                  dynamicUiSchema[key] = { "ui:widget": "CentralFileWidget", "ui:options": { "isArray": originalType === 'array' } };
+              }
+          }
+      });
+  }
+
   return (
     <div className="dynamic-form-wrap mt-4">
       <h3 className="section-title mb-4">{schemaData.schema.title || formKey.toUpperCase()}</h3>
@@ -59,12 +78,16 @@ export function DynamicFormRunner({ formKey, initialData = {}, onSubmit, onCance
       
       <Form
         schema={schemaData.schema}
+        fields={{
+           "CentralFileWidget": require('./CentralFileWidget').default
+        }}
         widgets={{
+           "CentralFileWidget": require('./CentralFileWidget').default,
            "uri": require('./CentralFileWidget').default,
            "court-selector": require('./CourtSelectorWidget').default
         }}
         uiSchema={{
-          ...schemaData.uiSchema,
+          ...dynamicUiSchema,
           "ui:submitButtonOptions": {
             norender: true
           }

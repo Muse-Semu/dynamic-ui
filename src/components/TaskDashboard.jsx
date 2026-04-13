@@ -53,122 +53,107 @@ export function TaskDashboard() {
     setActiveTask(task);
     setExecuting(true);
     setSchemaDef(null);
-    const key = cleanKey(task.formKey);
-    if (!key) {
-      toast.error('This task has no form schema assigned in the BPMN.');
-      setActiveTask(null);
-      setExecuting(false);
-      return;
-    }
-    try {
-      // 1. Fetch the schema
-      const res = await api.get(`/civil-cases/schemas/${key}/ui`);
-      
-      // 2. Fetch the saved draft data from ijcms-common DraftService
-      let draftVariables = task.variables || {};
+      const key = cleanKey(task.formKey);
+      if (!key) {
+        toast.error('This task has no form schema assigned in the BPMN.');
+        setActiveTask(null);
+        setExecuting(false);
+        return;
+      }
       try {
-        const draftRes = await api.get(`http://localhost:8090/drafts/by-task-id?taskId=${task.taskId}`);
-        if (draftRes.data?.entityJson) {
-          draftVariables = draftRes.data.entityJson;
-        }
-      } catch (draftErr) {
-        // No draft found — may be a non-draft task, fall back to Camunda variables
-        console.info('No draft document found for task, using Camunda variables');
-      }
-      
-      // 3. Update activeTask with the fetched draft data
-      setActiveTask(prev => ({ ...prev, variables: draftVariables }));
-
-      // 4. Set schema — for plaint-filing, isolate only document fields for Step 2
-      if (key === 'plaint-filing') {
-         const fullSchema = res.data.schemaDefinition;
-         const s2 = { ...fullSchema, properties: {}, required: [] };
-         const newUiDef = { ...(res.data.uiSchema || {}) };
-         
-         const isDocumentField = (val) => {
-           if (!val) return false;
-           if (val.type === 'object' && val.properties?.documentId) return true;
-           if (val.format === 'uri') return true;
-           if (val.type === 'array') {
-             const items = val.items;
-             if (items?.type === 'object' && items?.properties?.documentId) return true;
-             if (items?.format === 'uri') return true;
-           }
-           return false;
-         };
-         
-         Object.entries(fullSchema.properties).forEach(([k, val]) => {
-           if (isDocumentField(val)) {
-             s2.properties[k] = val;
-             if (fullSchema.required?.includes(k)) s2.required.push(k);
-             newUiDef[k] = { "ui:field": "CentralFileWidget" };
-           }
-         });
-         setSchemaDef(s2);
-         setUiDef(newUiDef);
-      } else {
-         setSchemaDef(res.data.schemaDefinition);
-         setUiDef(res.data.uiSchema || {});
-      }
-    } catch (err) {
-      toast.error(`Schema '${key}' not found. Add ${key}.schema.json to the backend.`);
-      setActiveTask(null);
-    } finally {
-      setExecuting(false);
-    }
-  };
-
-  const handleTaskSubmit = async ({ formData }) => {
-    setExecuting(true);
-    toast.info('Committing workflow action...');
-    try {
-      if (!activeTask.caseId) {
-         toast.error("Waiting for task variables to load properly. Retry in a moment.");
-         return;
-      }
-      // 1. Unified document collection from current formData
-      const newDocuments = [];
-      const filteredFormData = { ...formData };
-      
-      Object.entries(formData).forEach(([fieldName, value]) => {
-          if (!value) return;
-          // Identify document fields: object with documentId or array of such
-          const isDoc = (v) => v && typeof v === 'object' && (v.documentId || v.id);
-          
-          if (Array.isArray(value)) {
-              if (value.length > 0 && isDoc(value[0])) {
-                  value.forEach(doc => newDocuments.push({ ...doc, documentCategory: fieldName }));
-                  delete filteredFormData[fieldName];
-              }
-          } else if (isDoc(value)) {
-              newDocuments.push({ ...value, documentCategory: fieldName });
-              delete filteredFormData[fieldName];
+        // 1. Fetch the schema
+        const res = await api.get(`/civil-cases/schemas/${key}/ui`);
+        const fullSchema = res.data.schemaDefinition;
+        const baseUiSchema = res.data.uiSchema || {};
+        
+        // 2. Fetch the saved draft data
+        let draftVariables = task.variables || {};
+        try {
+          const draftRes = await api.get(`http://localhost:8090/drafts/by-task-id?taskId=${task.taskId}`);
+          if (draftRes.data?.entityJson) {
+            draftVariables = draftRes.data.entityJson;
           }
-      });
+        } catch (draftErr) {
+          console.info('No draft document found for task, using Camunda variables');
+        }
+        
+        setActiveTask(prev => ({ ...prev, variables: draftVariables }));
 
-      // 2. Merge with existing variables
-      const finalData = { 
-        ...(activeTask.variables || {}), 
-        ...filteredFormData,
-        documents: [
-            ...(activeTask.variables?.documents || []),
-            ...newDocuments
-        ]
-      };
+        // 3. For 'plaint-filing' draft completion, we ONLY show document fields
+        // but we keep the FULL schema to prevent reference loss. 
+        // We use uiSchema: hidden to hide the rest.
+        if (key === 'plaint-filing') {
+           const newUiDef = { ...baseUiSchema };
+           
+           // Detect all non-document fields and hide them
+           const isDoc = (val) => {
+             if (!val) return false;
+             if (val.type === 'object' && val.properties?.documentId) return true;
+             if (val.type === 'array' && val.items?.properties?.documentId) return true;
+             return false;
+           };
 
-      await api.post(`/civil-cases/tasks/complete?caseId=${activeTask.caseId}&taskId=${activeTask.taskId}&formKey=${cleanKey(activeTask.formKey)}`, finalData);
-      toast.success('Task successfully completed!');
-      setActiveTask(null);
-      fetchData(); // refresh inbox
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to complete task. Core may be unreachable.');
-    } finally {
-      setExecuting(false);
-    }
-  };
+           Object.entries(fullSchema.properties).forEach(([propKey, propVal]) => {
+              if (isDoc(propVal)) {
+                 const originalType = propVal.type;
+                 propVal.type = ["string", "object", "array", "null"]; 
+                 delete propVal.properties;
+                 delete propVal.items;
+                 newUiDef[propKey] = { "ui:widget": "CentralFileWidget", "ui:options": { "isArray": originalType === 'array' } };
+              } else {
+                 newUiDef[propKey] = { "ui:widget": "hidden" };
+              }
+           });
+           
+           setSchemaDef(fullSchema);
+           setUiDef(newUiDef);
+        } else {
+           // For other tasks (like registrar review), show everything but use correct widgets
+           const newUiDef = { ...baseUiSchema };
+           Object.entries(fullSchema.properties).forEach(([propKey, propVal]) => {
+              const isDoc = (val) => val && ((val.type === 'object' && val.properties?.documentId) || (val.type === 'array' && val.items?.properties?.documentId));
+              if (isDoc(propVal)) {
+                 const originalType = propVal.type;
+                 propVal.type = ["string", "object", "array", "null"]; 
+                 delete propVal.properties;
+                 delete propVal.items;
+                 newUiDef[propKey] = { "ui:widget": "CentralFileWidget", "ui:options": { "isArray": originalType === 'array' } };
+              }
+           });
+           setSchemaDef(fullSchema);
+           setUiDef(newUiDef);
+        }
+      } catch (err) {
+        toast.error(`Schema '${key}' not found.`);
+        setActiveTask(null);
+      } finally {
+        setExecuting(false);
+      }
+    };
 
-  const renderInboxTable = () => {
+    const handleTaskSubmit = async ({ formData }) => {
+      setExecuting(true);
+      try {
+        // Send only the form data (Camunda will merge)
+        const finalData = { ...formData };
+        delete finalData.caseId;
+        delete finalData.taskId;
+        delete finalData.instanceId;
+        delete finalData.status;
+
+        await api.post(`/civil-cases/tasks/complete?caseId=${activeTask.caseId}&taskId=${activeTask.taskId}&formKey=${cleanKey(activeTask.formKey)}`, finalData);
+        toast.success('Task successfully completed!');
+        setActiveTask(null);
+        fetchData();
+      } catch (err) {
+        console.error(err);
+        toast.error('Failed to complete task.');
+      } finally {
+        setExecuting(false);
+      }
+    };
+
+    const renderInboxTable = () => {
     if (tasks.length === 0) {
       return (
         <div className="alert alert-info d-flex ai-center jc-center" style={{ minHeight: '200px', flexDirection: 'column', gap: '1rem', background: 'rgba(59, 130, 246, 0.05)', border: '1px dashed var(--glass-border)' }}>
@@ -334,14 +319,23 @@ export function TaskDashboard() {
                   uiSchema={uiDef} 
                   validator={validator}
                   formData={activeTask.variables || {}}
+                  onChange={({ formData }) => {
+                    console.log("Nesting Check (plaintRequestDocument):", formData.plaintRequestDocument);
+                    setActiveTask(prev => ({ ...prev, variables: formData }));
+                  }}
+                  onError={(errors) => {
+                    console.error("Task Form Validation Failed:", errors);
+                    toast.error(`Validation failed: ${errors.length} error(s) found.`);
+                  }}
                   onSubmit={handleTaskSubmit}
                   className="custom-rjsf"
-                  showErrorList={false}
+                  showErrorList={true}
                   formContext={{ caseNumber: activeTask.caseNumber }}
                   fields={{
                     CentralFileWidget: CentralFileWidget
                   }}
                   widgets={{ 
+                    CentralFileWidget: CentralFileWidget,
                     "uri": CentralFileWidget,
                     "CourtSelectorWidget": CourtSelectorWidget
                   }}
@@ -356,6 +350,24 @@ export function TaskDashboard() {
               ) : (
                 <p className="alert alert-danger">Schema initialization failed.</p>
               )}
+
+              {/* LIVE DEBUG VIEW */}
+              <div className="mt-4 p-3" style={{ background: 'rgba(0,0,0,0.3)', borderRadius: '12px', border: '1px solid var(--accent-light)' }}>
+                 <div className="d-flex jc-between ai-center mb-2">
+                    <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Real-time JSON Payload (Debug)</span>
+                    <span className="badge badge-primary" style={{ fontSize: '10px' }}>Dev Mode</span>
+                 </div>
+                 <pre style={{ 
+                    fontSize: '11px', 
+                    margin: 0, 
+                    maxHeight: '150px', 
+                    overflowY: 'auto', 
+                    color: '#10b981',
+                    fontFamily: 'monospace'
+                 }}>
+                    {JSON.stringify(activeTask.variables || {}, null, 2)}
+                 </pre>
+              </div>
             </div>
           </div>
         </div>

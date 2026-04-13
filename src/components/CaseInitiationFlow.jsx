@@ -50,9 +50,15 @@ export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
         // Auto-wire UI components for special fields
         Object.entries(fullSchema.properties).forEach(([key, val]) => {
           // Detect document fields
-          const isDoc = (v) => v && (v.type === 'object' && v.properties?.documentId) || (v.type === 'array' && v.items?.properties?.documentId);
+          const isDoc = (v) => v && ((v.type === 'object' && v.properties?.documentId) || (v.type === 'array' && v.items?.properties?.documentId));
           if (isDoc(val)) {
-            newUiDef[key] = { "ui:field": "CentralFileWidget" };
+            // SPOOF SCHEMA: trick RJSF into treating this as a simple un-nested primitive for rendering
+            // but explicitly allow object/array in validation so Ajv doesn't throw a validation error!
+            const originalType = val.type;
+            val.type = ["string", "object", "array", "null"]; 
+            delete val.properties;
+            delete val.items;
+            newUiDef[key] = { "ui:widget": "CentralFileWidget", "ui:options": { "isArray": originalType === 'array' } };
           }
           if (key === 'targetCourtCode') {
             newUiDef[key] = { "ui:widget": "CourtSelectorWidget" };
@@ -73,23 +79,21 @@ export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
     fetchData();
   }, [selectedFlow]);
 
+  const sanitizeData = (data) => {
+    const clean = { ...data };
+    delete clean.caseId;
+    delete clean.caseNumber;
+    delete clean.taskId;
+    delete clean.instanceId;
+    delete clean.formKey;
+    delete clean.processKey;
+    delete clean.status;
+    return clean;
+  };
+
   const saveDraft = async (data) => {
     setSubmitting(true);
     try {
-      // 1. Unify all documents from all fields into 'documents' array for backend
-      const documents = [];
-      Object.entries(data).forEach(([fieldName, value]) => {
-          if (!value) return;
-          const isDocField = (v) => v && (v.documentId || (Array.isArray(v) && v.length > 0 && v[0].documentId));
-          if (isDocField(value)) {
-              if (Array.isArray(value)) {
-                  value.forEach(doc => documents.push({ ...doc, documentCategory: fieldName }));
-              } else {
-                  documents.push({ ...value, documentCategory: fieldName });
-              }
-          }
-      });
-
       const payload = {
         status: 'draft',
         processKey: 'ftha_biher_main',
@@ -97,8 +101,7 @@ export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
         taskId: caseContext?.taskId || '',         
         instanceId: caseContext?.instanceId || '', 
         formKey: selectedFlow,
-        ...data,
-        documents: documents
+        ...sanitizeData(data)
       };
 
       const response = await api.post('/civil-cases/initiate', payload);
@@ -125,48 +128,50 @@ export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
     setAllFormData(updatedData);
     
     try {
-      await saveDraft(updatedData);
+      // 1. Save progress first. This returns the latest IDs from the DB.
+      const freshContext = await saveDraft(updatedData);
+      
       if (step < 4) {
         setStep(step + 1);
         toast.info(`Step ${step} completed. Progress saved.`);
       } else {
-        // Complete Filing
-        await completeFiling(updatedData);
+        // 2. Final Step: Trigger full task completion
+        toast.loading("Finalizing filing...", { id: "filing-toast" });
+        await completeFiling(updatedData, freshContext);
+        toast.success("Filing completed successfully!", { id: "filing-toast" });
       }
     } catch (e) {
-      // toast shown in saveDraft
+      console.error("Submission interrupted:", e);
+      toast.error("Filing failed. Please check the form and try again.", { id: "filing-toast" });
     }
   };
 
-  const completeFiling = async (data) => {
+  const completeFiling = async (data, explicitContext = null) => {
     setSubmitting(true);
-    try {
-       const documents = [];
-       Object.entries(data).forEach(([fieldName, value]) => {
-           if (!value) return;
-           const isDocField = (v) => v && (v.documentId || (Array.isArray(v) && v.length > 0 && v[0].documentId));
-           if (isDocField(value)) {
-               if (Array.isArray(value)) value.forEach(doc => documents.push({ ...doc, documentCategory: fieldName }));
-               else documents.push({ ...value, documentCategory: fieldName });
-           }
-       });
+    const ctx = explicitContext || caseContext;
+    
+    if (!ctx || !ctx.taskId) {
+      toast.error("Process IDs are missing. Try saving as draft first.");
+      setSubmitting(false);
+      return;
+    }
 
+    try {
        const finalPayload = {
          status: 'submit',
          processKey: 'ftha_biher_main',
-         caseNumber: caseContext.caseNumber,
-         taskId: caseContext.taskId,
-         instanceId: caseContext.instanceId,
+         caseNumber: ctx.caseNumber,
+         taskId: ctx.taskId,
+         instanceId: ctx.instanceId,
          formKey: selectedFlow,
-         ...data,
-         documents: documents
+         ...sanitizeData(data)
        };
 
-       await api.post(`/civil-cases/tasks/complete?caseId=${caseContext.caseId}&taskId=${caseContext.taskId}&formKey=${selectedFlow}`, finalPayload);
-       toast.success("Filing completed successfully!");
-       onCaseCreated({ id: caseContext.caseId, caseNumber: caseContext.caseNumber });
+       await api.post(`/civil-cases/tasks/complete?caseId=${ctx.caseId}&taskId=${ctx.taskId}&formKey=${selectedFlow}`, finalPayload);
+       onCaseCreated({ id: ctx.caseId, caseNumber: ctx.caseNumber });
     } catch (err) {
-       toast.error("Failed to complete filing.");
+       console.error("Task Completion Error:", err);
+       throw err; 
     } finally {
        setSubmitting(false);
     }
@@ -213,11 +218,18 @@ export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
                 uiSchema={uiDef} 
                 validator={validator}
                 formData={allFormData}
+                onChange={({ formData }) => {
+                  console.log("Wizard Step Update:", formData);
+                  setAllFormData(prev => ({ ...prev, ...formData }));
+                }}
                 onSubmit={handleNext}
-                showErrorList={false}
+                showErrorList={true}
                 formContext={{ caseNumber: caseContext?.caseNumber }}
                 fields={{ CentralFileWidget }}
-                widgets={{ CourtSelectorWidget }}
+                widgets={{ 
+                   CentralFileWidget: CentralFileWidget,
+                   CourtSelectorWidget: CourtSelectorWidget 
+                 }}
                 className="custom-rjsf"
               >
                 <div className="d-flex jc-between mt-4 border-top pt-4">
@@ -241,6 +253,24 @@ export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
                   </div>
                 </div>
               </Form>
+
+              {/* LIVE DEBUG VIEW */}
+              <div className="mt-4 p-3" style={{ background: 'rgba(0,0,0,0.3)', borderRadius: '12px', border: '1px solid var(--accent-light)' }}>
+                 <div className="d-flex jc-between ai-center mb-2">
+                    <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Wizard State JSON (Debug)</span>
+                    <span className="badge badge-primary" style={{ fontSize: '10px' }}>Step: {step}</span>
+                 </div>
+                 <pre style={{ 
+                    fontSize: '11px', 
+                    margin: 0, 
+                    maxHeight: '150px', 
+                    overflowY: 'auto', 
+                    color: '#60a5fa',
+                    fontFamily: 'monospace'
+                 }}>
+                    {JSON.stringify(allFormData, null, 2)}
+                 </pre>
+              </div>
           </div>
         ) : (
           <p className="p-text-muted">No schema available for this step.</p>
@@ -249,4 +279,3 @@ export default function CaseInitiationFlow({ onCaseCreated, onCancel }) {
     </div>
   );
 }
-
